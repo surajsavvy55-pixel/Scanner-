@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Staff Scanner</title>
+<style>
+body{margin:0;background:#14332b;font:17px/1.5 sans-serif}
+main{max-width:400px;margin:auto;background:#fffaf0;padding:16px}
+input,button{box-sizing:border-box;width:100%;padding:12px;margin:6px 0;font:inherit;border-radius:8px;border:1px solid #aaa}
+button{background:#b23a2b;color:#fff;border:0;font-weight:700}
+button:disabled{opacity:.6}
+video{width:100%;border-radius:12px}
+#out{text-align:center;white-space:pre-line;font-size:22px}
+#qr{display:flex;justify-content:center;background:#fff;padding:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <button id="scan">📷 QR scan करें</button>
+  <video id="v" playsinline muted hidden></video>
+  <input id="pin" type="password" inputmode="numeric" placeholder="Staff PIN">
+  <input id="mobile" type="tel" placeholder="Mobile number">
+  <input id="code" placeholder="Code">
+  <input id="bill" type="number" min="1" inputmode="decimal" placeholder="Bill ₹ (असली bill से मिलाएँ)">
+  <button id="check">हिसाब देखें</button>
+  <button id="ok" hidden>पक्का करें</button>
+  <p id="out" role="status"></p>
+  <div id="qr" hidden></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+// यहाँ अपना /exec वाला URL डालें
+const API = 'https://script.google.com/macros/s/AKfycbwfwMa0aNKj7UxkVi8HyiXYZ-te4tXfvxrh9gKsd2CyCnTJwZnBXykZtvafFW3vkYPX/exec';
+const $ = id => document.getElementById(id);
+const store = fn => { try { return fn(localStorage); } catch (e) { return null; } };
+$('pin').value = store(s => s.getItem('pin')) || '';
+
+let stream = null;
+function stop() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  $('v').hidden = true;
+  $('scan').textContent = '📷 QR scan करें';
+}
+function clearResult() { $('ok').hidden = true; $('qr').hidden = true; $('qr').textContent = ''; $('out').textContent = ''; }
+
+$('scan').onclick = async () => {
+  if (stream) return stop();
+  clearResult();
+  $('scan').disabled = true;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment', width: {ideal: 1280}}});
+    $('v').srcObject = stream;
+    $('v').hidden = false;
+    await $('v').play();
+    $('scan').textContent = 'Camera बंद करें';
+    const cv = document.createElement('canvas'), c = cv.getContext('2d', {willReadFrequently: true});
+    const tick = () => {
+      if (!stream) return;
+      const v = $('v');
+      if (v.videoWidth) {
+        cv.width = v.videoWidth;
+        cv.height = v.videoHeight;
+        c.drawImage(v, 0, 0);
+        const hit = jsQR(c.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
+        const q = new URLSearchParams(hit ? hit.data.split('?')[1] : '');
+        if (q.get('m') && q.get('c')) {
+          $('mobile').value = q.get('m');
+          $('code').value = q.get('c');
+          $('bill').value = q.get('b') || '';
+          $('out').textContent = 'QR पढ़ लिया ✅';
+          return stop();
+        }
+      }
+      setTimeout(tick, 100);
+    };
+    tick();
+  } catch (e) {
+    stop();
+    $('out').textContent = 'Camera नहीं खुला। Browser में Camera की अनुमति दें।';
+  } finally {
+    $('scan').disabled = false;
+  }
+};
+
+async function send(confirm) {
+  const d = {pin: $('pin').value, mobile: $('mobile').value, code: $('code').value, bill: $('bill').value, confirm};
+  clearResult();
+  $('out').textContent = 'रुकिए...';
+  $('check').disabled = $('ok').disabled = true;
+  try {
+    const res = await fetch(API, {method: 'POST', credentials: 'omit', body: JSON.stringify(d)});
+    const r = await res.json();
+    if (r.error) {
+      if (r.badPin) store(s => s.removeItem('pin'));
+      $('out').textContent = r.error;
+      return;
+    }
+    store(s => s.setItem('pin', d.pin));
+    $('out').textContent = 'Bill: ₹' + r.bill + '\nछूट (' + r.pct + '%): − ₹' + r.off + '\nलेना है: ₹' + r.pay;
+    $('ok').hidden = confirm;
+    if (confirm) {
+      $('out').textContent += '\n✅ पक्का हो गया';
+      if (r.upi && r.pay > 0) {
+        $('qr').hidden = false;
+        new QRCode($('qr'), {text: r.upi, width: 220, height: 220});
+      }
+    }
+  } catch (e) {
+    $('out').textContent = 'Server से जवाब नहीं आया। दोबारा दबाएँ।';
+  } finally {
+    $('check').disabled = $('ok').disabled = false;
+  }
+}
+$('check').onclick = () => send(false);
+$('ok').onclick = () => send(true);
+document.querySelectorAll('input').forEach(i => i.oninput = clearResult);
+</script>
+</body>
+</html>
