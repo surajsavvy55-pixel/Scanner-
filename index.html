@@ -18,6 +18,7 @@ video{width:100%;border-radius:12px}
 </head>
 <body>
 <main>
+  <h2 id="shop"></h2>
   <button id="scan">📷 QR scan करें</button>
   <video id="v" playsinline muted hidden></video>
   <input id="pin" type="password" inputmode="numeric" placeholder="Staff PIN">
@@ -32,11 +33,18 @@ video{width:100%;border-radius:12px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
-// यहाँ अपना /exec वाला URL डालें
-const API = 'https://script.google.com/macros/s/AKfycbwfwMa0aNKj7UxkVi8HyiXYZ-te4tXfvxrh9gKsd2CyCnTJwZnBXykZtvafFW3vkYPX/exec';
+// हर restaurant की एक लाइन: छोटा-नाम: ['दिखने वाला नाम', '/exec वाला URL'],
+const SHOPS = {
+  swad: ['स्वाद रेस्टोरेंट', 'https://script.google.com/macros/s/AKfycbwfwMa0aNKj7UxkVi8HyiXYZ-te4tXfvxrh9gKsd2CyCnTJwZnBXykZtvafFW3vkYPX/exec'],
+};
+// link के आखिर में ?r=छोटा-नाम. कुछ न हो तो पहला restaurant
+const key = new URLSearchParams(location.search).get('r') || Object.keys(SHOPS)[0];
+const known = Object.prototype.hasOwnProperty.call(SHOPS, key);
+const API = known ? SHOPS[key][1] : '';
 const $ = id => document.getElementById(id);
 const store = fn => { try { return fn(localStorage); } catch (e) { return null; } };
-$('pin').value = store(s => s.getItem('pin')) || '';
+$('shop').textContent = known ? SHOPS[key][0] : 'यह restaurant list में नहीं है। Link जाँचें।';
+$('pin').value = store(s => s.getItem('pin_' + key)) || '';
 
 let stream = null;
 function stop() {
@@ -87,6 +95,7 @@ $('scan').onclick = async () => {
 };
 
 async function send(confirm) {
+  if (!API) return;
   const d = {pin: $('pin').value, mobile: $('mobile').value, code: $('code').value, bill: $('bill').value, confirm};
   clearResult();
   $('out').textContent = 'रुकिए...';
@@ -95,11 +104,11 @@ async function send(confirm) {
     const res = await fetch(API, {method: 'POST', credentials: 'omit', body: JSON.stringify(d)});
     const r = await res.json();
     if (r.error) {
-      if (r.badPin) store(s => s.removeItem('pin'));
+      if (r.badPin) store(s => s.removeItem('pin_' + key));
       $('out').textContent = r.error;
       return;
     }
-    store(s => s.setItem('pin', d.pin));
+    store(s => s.setItem('pin_' + key, d.pin));
     $('out').textContent = 'Bill: ₹' + r.bill + '\nछूट (' + r.pct + '%): − ₹' + r.off + '\nलेना है: ₹' + r.pay;
     $('ok').hidden = confirm;
     if (confirm) {
